@@ -2,7 +2,7 @@
    STATE, CONSTANTS & UTILITIES
    ===================================================================== */
 
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 const APP_DEVELOPER = 'Mrinmoy Biswas Akash';
 
 const TABS = [
@@ -33,6 +33,8 @@ const AT_LAB = [
   {code:'V',   label:'Viva'},
   {code:'LP',  label:'Lab Performance'},
   {code:'PRJ', label:'Project'},
+  {code:'A', label:'Assignment'},
+  {code:'LT', label:'Lab Test'},
 ];
 const AT_ALL = [...AT_THEORY, ...AT_LAB]; // used for label look-ups regardless of current mode
 function currentATOptions(){
@@ -43,7 +45,8 @@ function currentATOptions(){
 const COURSE_CATEGORIES = [
   'Basic Science and Mathematics','GED','Core Courses','Elective I','Elective II',
   'Specialization - Intelligent Systems','Specialization - Software Engineering',
-  'Specialization - Network & Security','Specialization - Systems and Hardware',
+  'Specialization - Network & Security','Specialization - Systems and Hardware', 
+  'Final Year Project'
 ];
 const COURSE_MODES = ['Theory','Lab/Sessional'];
 const PROGRAMS = ['BSc. in CSE','MSc. in CSE'];
@@ -52,11 +55,9 @@ const SESSION_TERMS = ['Autumn','Spring','Fall','Summer'];
 
 const DMA_DEFAULTS = [
   'Lecture','Demonstration','Group Work','Problem Solving Session',
-  'Lab Practice','Case Study','Flipped Classroom','Peer Instruction',
+  'Lab Practice','Case Study','Flipped Classroom','Peer Instruction', 'Discussion', 'Assignment'
 ];
 
-const BLOOM_LEVELS = ['L1 (Remember)','L2 (Understand)','L3 (Apply)','L4 (Analyze)','L5 (Evaluate)','L6 (Create)'];
-const BLOOM_ROWS   = ['Remember','Understand','Apply','Analyze','Evaluate','Create'];
 
 /* BT is now grouped by learning domain — Cognitive (Bloom's), Affective (Krathwohl's),
    Psychomotor (Dave's) — each with its own short codes, e.g. "Cog1: Remember". */
@@ -132,9 +133,11 @@ function poKeyFromValue(poValue){
   const m = /^PO\(([a-l])\)$/.exec(poValue||'');
   return m ? m[1] : null;
 }
-/* Which Knowledge Profile items (K1–K8) a given PO permits, per BAETE's
-   Programme Outcome definitions (the "(K1 to K4)" etc. notes after each PO).
-   Edit this table directly if your department's approved matrix differs. */
+/* Which Knowledge Profile items (K1–K8) are RECOMMENDED for a given PO, per
+   BAETE's Programme Outcome definitions (the "(K1 to K4)" etc. notes after each PO).
+   This is visual guidance only — it highlights options in the KP/WK picker but never
+   restricts, pre-selects or removes a selection. Edit this table directly if your
+   department's approved matrix differs. */
 const PO_KPWK_MAP = {
   a:['K1','K2','K3','K4'],
   b:['K1','K2','K3','K4'],
@@ -146,9 +149,9 @@ const PO_KPWK_MAP = {
   h:['K7'],
   i:[], j:[], k:[], l:[],
 };
-function allowedKPWKFor(poValue){
+function recommendedKPWKFor(poValue){
   const key = poKeyFromValue(poValue);
-  return key ? (PO_KPWK_MAP[key]||[]) : KPWK_DEFAULTS.map(o=>o.code);
+  return key ? (PO_KPWK_MAP[key]||[]) : [];
 }
 
 /* ---------- BAETE reference text, shown via the (?) help buttons ---------- */
@@ -232,7 +235,32 @@ function plainText(html){
 
 /* ---------- default factories ---------- */
 function newScheduleRow(){ return {id:uid(), day:'', start:'', end:''}; }
-function newTeacher(){ return {id:uid(), name:'', designation:'', room:'', email:'', cell:'', specialization:''}; }
+/* Faculty: BOTH the Faculty Name and the Faculty Name Code are required. */
+function newTeacher(){ return {id:uid(), name:'', nameCode:'', designation:'', room:'', email:'', cell:'', specialization:''}; }
+function teacherComplete(t){ return !!(t.name.trim() && t.nameCode.trim()); }
+function teacherDisplayName(t){
+  const n = t.name.trim(), c = t.nameCode.trim();
+  return n && c ? `${n} (${c})` : (n || c);
+}
+/* Section tab status — drives the colour of the section tab title:
+   done = class schedule + counselling schedule + a complete teacher all filled; empty = nothing; else partial. */
+function sectionStatus(sec){
+  const hasSched = rows => rows.some(r=>r.day || r.start || r.end);
+  const parts = [hasSched(sec.classSchedule), hasSched(sec.counselingSchedule), sec.teachers.some(teacherComplete)];
+  const n = parts.filter(Boolean).length;
+  const anyData = n>0 || sec.teachers.some(t=>['name','nameCode','designation','room','email','cell','specialization'].some(k=>String(t[k]||'').trim()));
+  return n===3 ? 'done' : (anyData ? 'partial' : 'empty');
+}
+/* A section owns its own Class Schedule, Counselling Schedule and Course Teachers. */
+const THEORY_SECTION_SUGGESTIONS = ['A','B','C','D','E','F'];
+const LAB_SECTION_SUGGESTIONS = ['A1','A2','B1','B2','C1','C2','D1','D2','E1','E2','F1','F2'];
+function newSection(name){
+  return {id:uid(), name:name, classSchedule:[1,2,3,4,5].map(newScheduleRow), counselingSchedule:[1,2,3,4,5].map(newScheduleRow), teachers:[newTeacher()]};
+}
+function sectionNameTaken(name, exceptId){
+  const n = name.trim().toLowerCase();
+  return state.sections.some(s=> s.id!==exceptId && s.name.trim().toLowerCase()===n);
+}
 function newCO(index){
   return {
     id:uid(), label:'CO'+index, text:'',
@@ -243,9 +271,6 @@ function newCO(index){
 function newPlanRow(week){
   return {id:uid(), week:String(week), topics:'', activity:'', assessment:[], assessmentCustom:[], cos:[]};
 }
-function newPatternValues(){
-  return {Remember:'',Understand:'',Apply:'',Analyze:'',Evaluate:'',Create:''};
-}
 
 function defaultState(){
   const cos = [1,2,3].map(newCO);
@@ -255,12 +280,10 @@ function defaultState(){
       program:'', courseCode:'', courseTitle:'',
       courseCategory:'', courseMode:'',
       level:'', sessionTerm:'', sessionYear:'',
-      section:'', prerequisites:[],
+      prerequisites:[],
       creditValue:'', contactHours:'',
     },
-    classSchedule:[1,2,3,4,5].map(newScheduleRow),
-    counselingSchedule:[1,2,3,4,5].map(newScheduleRow),
-    teachers:[newTeacher()],
+    sections:[],   // [{id,name,classSchedule[],counselingSchedule[],teachers[]}] — see newSection()
     rationale:'',
     courseContents:'',
     objectives:['','','','',''],
@@ -279,10 +302,6 @@ function defaultState(){
       rowMarks:{},      // { 'CT1': '10%', ... } keyed by AT code present in COs
       schedule:{},      // { 'CT1': 'Week 4', ... } keyed by AT code present in COs
     },
-
-    // Section 20 values keyed by assessment component code → {Remember:'',...}.
-    // The columns themselves are derived (see patternColumns()), never stored.
-    patternValues:{},
 
     references:{
       recommended:'',
@@ -362,17 +381,6 @@ function derivedAssessmentTools(){
   return tools;
 }
 
-/* Section 20 columns: union of (A) components used in Section 19 (marks entered)
-   and (B) AT selected in Part B Section 16, de-duplicated, Attendance excluded. */
-function patternColumns(){
-  const tools = derivedAssessmentTools();
-  const known = new Map(tools.map(t=>[t.code,t]));
-  const used = new Set();
-  tools.forEach(t=>{ if(String(state.assessment.rowMarks[t.code]||'').trim()) used.add(t.code); }); // Source A
-  tools.forEach(t=>used.add(t.code));                                                                // Source B
-  return tools.filter(t=> used.has(t.code) && known.has(t.code) && !/^attendance$/i.test(t.code) && !/^attendance$/i.test(t.label));
-}
-
 /* Section 19 total — always derived from current state */
 function computeAssessmentTotal(){
   const n = (v)=>{ const x = parseFloat(v); return isFinite(x)? x : 0; };
@@ -415,19 +423,48 @@ function normalizeLoadedState(loaded){
   m.sessionTerm = inSet(m.sessionTerm, SESSION_TERMS);
   out.meta = m;
 
-  const schedule = (arr, dflt)=>{
+  const scheduleRows = (arr)=>{
     const rows = Array.isArray(arr) ? arr.filter(isObj).map(r=>{
       const x = pick(newScheduleRow(), r); x.id = str(r.id) || uid(); x.day = inSet(x.day, DAYS); return x;
     }) : [];
-    return rows.length ? rows : dflt;
+    return rows.length ? rows : [1,2,3,4,5].map(newScheduleRow);
   };
-  out.classSchedule = schedule(L.classSchedule, base.classSchedule);
-  out.counselingSchedule = schedule(L.counselingSchedule, base.counselingSchedule);
+  const teacherList = (arr)=>{
+    const list = Array.isArray(arr) ? arr.filter(isObj).map(t=>{
+      const x = pick(newTeacher(), t); x.id = str(t.id) || uid();
+      return x;
+    }) : [];
+    return list.length ? list : [newTeacher()];
+  };
+  const hasScheduleData = (arr)=> Array.isArray(arr) && arr.some(r=> isObj(r) && (r.day || r.start || r.end));
+  const hasTeacherData = (arr)=> Array.isArray(arr) && arr.some(t=> isObj(t) && ['name','designation','room','email','cell','specialization'].some(k=> str(t[k]).trim()));
 
-  const teachers = Array.isArray(L.teachers) ? L.teachers.filter(isObj).map(t=>{
-    const x = pick(newTeacher(), t); x.id = str(t.id) || uid(); return x;
-  }) : [];
-  out.teachers = teachers.length ? teachers : base.teachers;
+  if(Array.isArray(L.sections)){
+    // current schema — one entry per section, each with its own schedules + teachers
+    const seen = new Set();
+    out.sections = L.sections.filter(isObj).map(sec=>({
+      id: str(sec.id) || uid(),
+      name: str(sec.name).trim(),
+      classSchedule: scheduleRows(sec.classSchedule),
+      counselingSchedule: scheduleRows(sec.counselingSchedule),
+      teachers: teacherList(sec.teachers),
+    })).filter(sec=>{
+      const k = sec.name.toLowerCase();
+      if(!sec.name || seen.has(k)) return false;   // drop unnamed / duplicate-named sections
+      seen.add(k); return true;
+    });
+  } else {
+    // legacy schema (single section-independent schedule + teacher list): move it into one section
+    const legacySection = isObj(L.meta) ? str(L.meta.section).trim() : '';
+    const legacyHasData = hasScheduleData(L.classSchedule) || hasScheduleData(L.counselingSchedule) || hasTeacherData(L.teachers);
+    out.sections = (legacySection || legacyHasData) ? [{
+      id: uid(),
+      name: legacySection || 'General',
+      classSchedule: scheduleRows(L.classSchedule),
+      counselingSchedule: scheduleRows(L.counselingSchedule),
+      teachers: teacherList(L.teachers),
+    }] : [];
+  }
 
   const objs = strArr(L.objectives);
   out.objectives = objs.length ? objs : base.objectives;
@@ -483,15 +520,7 @@ function normalizeLoadedState(loaded){
   });
   out.assessment = {attendanceMarks:str(A.attendanceMarks), rowMarks, schedule:schedule2};
 
-  // Section 20 values — only for valid components; columns are re-derived at render time
-  const pv = {};
-  if(isObj(L.patternValues)) Object.keys(L.patternValues).forEach(k=>{
-    if(!validTools.has(k) || !isObj(L.patternValues[k])) return;
-    const row = newPatternValues();
-    BLOOM_ROWS.forEach(r=>{ row[r] = str(L.patternValues[k][r]); });
-    pv[k] = row;
-  });
-  out.patternValues = pv;
+  // NOTE: legacy `patternValues` (Assessment Pattern) is intentionally ignored on import.
 
   return Object.assign(base, out);
 }

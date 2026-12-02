@@ -56,10 +56,11 @@ function buildDDPanelHTML(ddid){
   const sep = optionSeparator===undefined ? ' — ' : optionSeparator;
 
   const renderOption = (o) => `
-    <label class="dd-check-option ${o.disabled?'dd-option-disabled':''}" ${o.disabled?'title="Select P1 first to unlock this"':''}>
+    <label class="dd-check-option ${o.disabled?'dd-option-disabled':''} ${o.recommended?'dd-option-recommended':''}" ${o.disabled?'title="Select P1 first to unlock this"':''}>
       <input type="checkbox" ${o.disabled?'disabled':''} data-dd-action="${action}" data-dd-ctx='${escapeHtml(JSON.stringify(ctx))}' data-dd-value="${escapeHtml(o.code)}"
         ${selected.includes(o.code) ? 'checked':''}>
       <span><strong>${escapeHtml(o.code)}</strong>${o.label? sep+escapeHtml(o.label) : ''}</span>
+      ${o.recommended ? `<span class="rec-info" role="button" tabindex="0" data-rec-tip="Recommended for this PO" aria-label="Recommended for this PO">i</span>` : ''}
     </label>`;
 
   const isGrouped = opts.length && opts[0] && opts[0].items !== undefined;
@@ -111,6 +112,128 @@ function rteHTML(bindPath, content, placeholder){
 }
 
 /* =====================================================================
+   SECTIONS — Class Schedule + Counselling Schedule + Course Teacher, per section
+   ===================================================================== */
+function getActiveSection(){
+  if(!state.sections.length) return null;
+  return state.sections.find(x=>x.id===activeSectionId) || state.sections[0];
+}
+
+function sectionScheduleRowsHTML(sec, collection){
+  return sec[collection].map((r,i)=>`
+    <div class="row-item" data-row-id="${r.id}">
+      <div class="row-idx">${i+1}</div>
+      <div class="row-fields">
+        <select data-bind-srow="${collection}" data-section-id="${sec.id}" data-row-id="${r.id}" data-field="day">
+          <option value="">— Day (optional) —</option>
+          ${DAYS.map(d=>`<option value="${d}" ${r.day===d?'selected':''}>${d}</option>`).join('')}
+        </select>
+        <input type="time" value="${r.start}" data-bind-srow="${collection}" data-section-id="${sec.id}" data-row-id="${r.id}" data-field="start" placeholder="Start">
+        <input type="time" value="${r.end}" data-bind-srow="${collection}" data-section-id="${sec.id}" data-row-id="${r.id}" data-field="end" placeholder="End">
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm row-remove" data-action="clearScheduleRow" data-collection="${collection}" data-section-id="${sec.id}" data-row-id="${r.id}" title="Clear this row">Clear</button>
+    </div>`).join('');
+}
+
+function sectionTeacherCardsHTML(sec, si){
+  return sec.teachers.map((t,i)=>{
+    const base = `sections.${si}.teachers.${i}`;
+    return `
+    <div class="teacher-card" data-row-id="${t.id}">
+      <div class="teacher-card-head">
+        <span>Teacher ${i+1}</span>
+        ${sec.teachers.length>1 ? `<button type="button" class="btn btn-ghost btn-sm" data-action="removeTeacher" data-section-id="${sec.id}" data-row-id="${t.id}">Remove</button>`:''}
+      </div>
+      <div class="grid">
+        <div class="field col-6"><label>Faculty Name <span class="req">*</span></label>
+          <input type="text" data-bind="${base}.name" value="${escapeHtml(t.name)}" placeholder="Dr. Jane Doe"></div>
+        <div class="field col-6"><label>Faculty Name Code <span class="req">*</span></label>
+          <input type="text" data-bind="${base}.nameCode" value="${escapeHtml(t.nameCode)}" placeholder="e.g., MBA"></div>
+        <div class="field col-6"><label>Designation</label>
+          <input type="text" data-bind="${base}.designation" value="${escapeHtml(t.designation)}" placeholder="Assistant Professor"></div>
+        <div class="field col-6"><label>Office Room</label>
+          <input type="text" data-bind="${base}.room" value="${escapeHtml(t.room)}" placeholder="Room 412"></div>
+        <div class="field col-6"><label>Email</label>
+          <input type="email" data-bind="${base}.email" value="${escapeHtml(t.email)}" placeholder="name@uits.edu.bd"></div>
+        <div class="field col-6"><label>Cell Phone No.</label>
+          <input type="text" data-bind="${base}.cell" value="${escapeHtml(t.cell)}" placeholder="+880 1XXX-XXXXXX"></div>
+        <div class="field col-12"><label>Specialization</label>
+          <input type="text" data-bind="${base}.specialization" value="${escapeHtml(t.specialization)}" placeholder="e.g., Databases, Distributed Systems"></div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function sectionsCardHTML(){
+  const taken = new Set(state.sections.map(x=>x.name.toLowerCase()));
+  const chip = (n)=>{
+    const on = taken.has(n.toLowerCase());
+    return `<button type="button" class="sec-chip ${on?'added':''}" data-action="addSection" data-name="${escapeHtml(n)}" ${on?'disabled':''} title="${on?'Already added':'Add section '+escapeHtml(n)}">${on?'✓ ':'+ '}${escapeHtml(n)}</button>`;
+  };
+
+  const active = getActiveSection();
+  const statusLabel = {done:'complete', partial:'partly filled', empty:'empty'};
+  const tabs = state.sections.map(sec=>{ const st = sectionStatus(sec); return `
+    <div class="sec-tab st-${st} ${active && sec.id===active.id?'active':''}" title="Section ${escapeHtml(sec.name)} — ${statusLabel[st]}" role="tab" aria-selected="${!!(active && sec.id===active.id)}">
+      <button type="button" class="sec-tab-btn" data-section-tab="${sec.id}"><span class="sec-dot"></span>Section ${escapeHtml(sec.name)}</button>
+      <button type="button" class="sec-tab-x" data-action="removeSection" data-section-id="${sec.id}" title="Remove section ${escapeHtml(sec.name)}" aria-label="Remove section ${escapeHtml(sec.name)}">×</button>
+    </div>`; }).join('');
+
+  let body;
+  if(!active){
+    body = `<div class="sec-empty">No sections yet. Add one above (e.g. <strong>A</strong> or <strong>A1</strong>) to enter its Class Schedule, Counselling Schedule and Course Teacher.</div>`;
+  } else {
+    const si = state.sections.indexOf(active);
+    const nm = escapeHtml(active.name);
+    const pill = `<span class="comp-for">Section ${nm}</span>`;
+    body = `
+    <div class="sec-banner">
+      <span class="sec-banner-label">Now editing</span>
+      <span class="sec-banner-name">Section ${nm}</span>
+      <span class="sec-banner-note">Everything below belongs to this section only.</span>
+    </div>
+
+    <div class="comp comp-class">
+      <div class="comp-head"><span class="comp-badge">11</span><span class="comp-title">Class Schedule</span>${pill}</div>
+      <p class="hint">Up to 5 slots. Leave a row empty if it isn't used — only fill the slots that exist for this section.</p>
+      <div class="rows-list">${sectionScheduleRowsHTML(active,'classSchedule')}</div>
+    </div>
+
+    <div class="comp comp-counsel">
+      <div class="comp-head"><span class="comp-badge">12</span><span class="comp-title">Counselling Schedule</span>${pill}</div>
+      <p class="hint">Same as above — fill only the slots that exist for this section.</p>
+      <div class="rows-list">${sectionScheduleRowsHTML(active,'counselingSchedule')}</div>
+    </div>
+
+    <div class="comp comp-teacher">
+      <div class="comp-head"><span class="comp-badge">13</span><span class="comp-title">Course Teacher(s)</span>${pill}</div>
+      ${sectionTeacherCardsHTML(active, si)}
+      <button type="button" class="btn" data-action="addTeacher" data-section-id="${active.id}">+ Add Teacher</button>
+    </div>`;
+  }
+
+  return `
+    <div class="card section-card">
+      <div class="card-title"><span class="num">11–13</span> Sections — Class Schedule, Counselling Schedule &amp; Course Teacher</div>
+      <div class="section-entry">
+        <label class="sec-entry-label">Section Entry</label>
+        <div class="sec-suggest">
+          <div class="sec-suggest-row"><span class="sec-suggest-label">Theory</span>${THEORY_SECTION_SUGGESTIONS.map(chip).join('')}</div>
+          <div class="sec-suggest-row"><span class="sec-suggest-label">Lab</span>${LAB_SECTION_SUGGESTIONS.map(chip).join('')}</div>
+        </div>
+        <div class="sec-add-row">
+          <input type="text" id="sectionInput" placeholder="Custom section name(s) — separate several with commas, press Enter to add">
+          <button type="button" class="btn btn-gold" data-action="addSectionsFromInput">+ Add Section(s)</button>
+        </div>
+        <span class="hint">Each section gets its own tab with an independent Class Schedule, Counselling Schedule and Course Teacher. Removing a section only removes that section's data.</span>
+      </div>
+      <div class="sec-tabs" role="tablist" aria-label="Sections">${tabs}</div>
+      ${state.sections.length ? `<div class="sec-legend"><span class="sec-dot st-done"></span>Complete <span class="sec-dot st-partial"></span>Partly filled <span class="sec-dot st-empty"></span>Empty</div>` : ''}
+      ${body}
+    </div>`;
+}
+
+/* =====================================================================
    TAB: Course Information  (Part A)
    ===================================================================== */
 function renderInfoPanel(){
@@ -119,42 +242,6 @@ function renderInfoPanel(){
 
   const prereqChips = s.prerequisites.map((p,i)=>`
     <span class="chip">${escapeHtml(p)}<button type="button" data-action="removePrereq" data-idx="${i}">×</button></span>`).join('');
-
-  const scheduleRows = (rows) => rows.map((r,i)=>`
-    <div class="row-item" data-row-id="${r.id}">
-      <div class="row-idx">${i+1}</div>
-      <div class="row-fields">
-        <select data-bind-row="day" data-collection="__COLLECTION__" data-row-id="${r.id}">
-          <option value="">— Day (optional) —</option>
-          ${DAYS.map(d=>`<option value="${d}" ${r.day===d?'selected':''}>${d}</option>`).join('')}
-        </select>
-        <input type="time" value="${r.start}" data-bind-row="start" data-collection="__COLLECTION__" data-row-id="${r.id}" placeholder="Start">
-        <input type="time" value="${r.end}" data-bind-row="end" data-collection="__COLLECTION__" data-row-id="${r.id}" placeholder="End">
-      </div>
-      <button type="button" class="btn btn-ghost btn-sm row-remove" data-action="clearScheduleRow" data-collection="__COLLECTION__" data-row-id="${r.id}" title="Clear this row">Clear</button>
-    </div>`).join('');
-
-  const teacherCards = state.teachers.map((t,i)=>`
-    <div class="teacher-card" data-row-id="${t.id}">
-      <div class="teacher-card-head">
-        <span>Teacher ${i+1}</span>
-        ${state.teachers.length>1 ? `<button type="button" class="btn btn-ghost btn-sm" data-action="removeTeacher" data-row-id="${t.id}">Remove</button>`:''}
-      </div>
-      <div class="grid">
-        <div class="field col-6"><label>Name</label>
-          <input type="text" data-bind="teachers.${i}.name" value="${escapeHtml(t.name)}" placeholder="Dr. Jane Doe"></div>
-        <div class="field col-6"><label>Designation</label>
-          <input type="text" data-bind="teachers.${i}.designation" value="${escapeHtml(t.designation)}" placeholder="Assistant Professor"></div>
-        <div class="field col-4"><label>Office Room</label>
-          <input type="text" data-bind="teachers.${i}.room" value="${escapeHtml(t.room)}" placeholder="Room 412"></div>
-        <div class="field col-4"><label>Email</label>
-          <input type="email" data-bind="teachers.${i}.email" value="${escapeHtml(t.email)}" placeholder="name@uits.edu.bd"></div>
-        <div class="field col-4"><label>Cell Phone No.</label>
-          <input type="text" data-bind="teachers.${i}.cell" value="${escapeHtml(t.cell)}" placeholder="+880 1XXX-XXXXXX"></div>
-        <div class="field col-12"><label>Specialization</label>
-          <input type="text" data-bind="teachers.${i}.specialization" value="${escapeHtml(t.specialization)}" placeholder="e.g., Databases, Distributed Systems"></div>
-      </div>
-    </div>`).join('');
 
   const objectiveRows = state.objectives.map((o,i)=>`
     <div class="obj-row" data-row-id="${i}">
@@ -211,9 +298,8 @@ function renderInfoPanel(){
           </select></div>
         <div class="field col-4"><label>Session Year <span class="req">*</span></label>
           <input type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" data-bind="meta.sessionYear" value="${escapeHtml(s.sessionYear)}" placeholder="e.g., 2025"></div>
-        <div class="field col-4"><label>Section</label>
-          <input type="text" data-bind="meta.section" value="${escapeHtml(s.section)}" placeholder="e.g., 5A2">
-          <span class="hint">Leave empty if this is a general (section-independent) outline.</span></div>
+        <div class="field col-4"><label>Sections</label>
+          <div class="hint" style="padding-top:6px;">${state.sections.length ? state.sections.map(x=>escapeHtml(x.name)).join(', ') : 'None added yet'} — managed in the <strong>Sections</strong> card below.</div></div>
       </div>
     </div>
 
@@ -236,23 +322,7 @@ function renderInfoPanel(){
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-title"><span class="num">11</span> Class Schedule</div>
-      <p class="hint" style="margin-bottom:10px;">Add up to 5 slots. Leave every field empty for a general outline — and only fill the slots that actually exist.</p>
-      <div class="rows-list" id="classScheduleRows">${scheduleRows(state.classSchedule).replaceAll('__COLLECTION__','classSchedule')}</div>
-    </div>
-
-    <div class="card">
-      <div class="card-title"><span class="num">12</span> Counseling Schedule</div>
-      <p class="hint" style="margin-bottom:10px;">Same as above — leave empty for a general outline, and fill only the slots that exist.</p>
-      <div class="rows-list" id="counselingScheduleRows">${scheduleRows(state.counselingSchedule).replaceAll('__COLLECTION__','counselingSchedule')}</div>
-    </div>
-
-    <div class="card">
-      <div class="card-title"><span class="num">13</span> Course Teacher(s)</div>
-      ${teacherCards}
-      <button type="button" class="btn" data-action="addTeacher">+ Add Teacher</button>
-    </div>
+    ${sectionsCardHTML()}
 
     <div class="card">
       <div class="card-title"><span class="num">14</span> Rationale of the Course</div>
@@ -300,8 +370,12 @@ function renderSkillPanel(){
 
   const coRows = state.cos.map((co, idx) => {
     const mapping = state.poMapping.find(m=>m.coId===co.id) || {coId:co.id, po:'PO(a)'};
-    const allowedK = allowedKPWKFor(mapping.po);
-    const kpwkOptions = KPWK_DEFAULTS.filter(o=>allowedK.includes(o.code));
+    // KP/WK: every option is always selectable. The PO→KP map only *highlights* recommended ones.
+    const recommendedK = recommendedKPWKFor(mapping.po);
+    const kpwkOptions = KPWK_DEFAULTS.map(o=>({...o, recommended: recommendedK.includes(o.code)}));
+    const kpNote = recommendedK.length
+      ? `Highlighted (i) options are recommended for ${mapping.po}: ${recommendedK.join(', ')}. This is guidance only — you can select or deselect any KP.`
+      : `No KPs are specifically recommended for ${mapping.po}. You can select any KP.`;
 
     const p1Checked = co.cpwp.includes('P1');
     const pCount = co.cpwp.filter(c=>c!=='NoCEP').length;
@@ -345,7 +419,7 @@ function renderSkillPanel(){
       <${fillTd(co.bt.length)}>${ddCheckHTML('bt-'+co.id, BT_GROUPS, co.bt, [], 'toggleCoArr', {coId:co.id, field:'bt'}, {allowCustom:false, optionSeparator:': '})}</td>
       <${fillTd(co.cpwp.length)}>${ddCheckHTML('cpwp-'+co.id, cpwpOptions, co.cpwp, [], 'toggleCoCPWP', {coId:co.id}, {allowCustom:false, note:cepNote})}</td>
       <${fillTd(co.caea.length)}>${ddCheckHTML('caea-'+co.id, caeaOptions, co.caea, [], 'toggleCoCAEA', {coId:co.id}, {allowCustom:false, note:caeaNote})}</td>
-      <${fillTd(co.kpwk.length)}>${kpwkOptions.length ? ddCheckHTML('kpwk-'+co.id, kpwkOptions, co.kpwk, [], 'toggleCoArr', {coId:co.id, field:'kpwk'}, {allowCustom:false}) : `<span class="hint">Not applicable for ${escapeHtml(mapping.po)}</span>`}</td>
+      <${fillTd(co.kpwk.length)}>${ddCheckHTML('kpwk-'+co.id, kpwkOptions, co.kpwk, [], 'toggleCoArr', {coId:co.id, field:'kpwk'}, {allowCustom:false, note:kpNote})}</td>
       <${fillTd(co.at.length)}>${ddCheckHTML('at-'+co.id, atOptions, co.at, co.atCustom, 'toggleCoAT', {coId:co.id}, {allowCustom:true, customWarning:'Adding a custom assessment tool requires prior approval from the PSAC committee.'})}</td>
       <${fillTd(co.dma.length)}>${ddCheckHTML('dma-'+co.id, DMA_DEFAULTS.map(d=>({code:d,label:''})), co.dma, co.dmaCustom, 'toggleCoDMA', {coId:co.id}, {allowCustom:true})}</td>
       <td>${state.cos.length>1?`<button type="button" class="btn btn-ghost btn-sm" data-action="removeCO" data-row-id="${co.id}">Remove</button>`:''}</td>
@@ -391,7 +465,7 @@ function renderSkillPanel(){
       </div>
       <div class="notice info">
         <svg width="16" height="16" viewBox="0 0 20 20"><path fill="currentColor" d="M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm1 12H9v-6h2v6zm0-8H9V4h2v2z"/></svg>
-        <div>Pick the <strong>PO</strong> for each CO right here — the Knowledge Profile (KP/WK) choices automatically narrow to only the items that PO permits, and the Mapping table further down is built from this selection. A filled cell is tinted green so you can see progress at a glance. Use the <strong>?</strong> buttons in the table header for the official BAETE definitions.</div>
+        <div>Pick the <strong>PO</strong> for each CO right here — the Knowledge Profile (KP/WK) picker highlights the KPs recommended for that PO (any KP can still be selected), and the Mapping table further down is built from this selection. A filled cell is tinted green so you can see progress at a glance. Use the <strong>?</strong> buttons in the table header for the official BAETE definitions.</div>
       </div>
       <div class="table-scroll">
         <table class="obe-table co-table">
@@ -529,7 +603,7 @@ function renderAssessmentPanel(){
     <div class="section-head">
       <span class="section-eyebrow">Part D</span>
       <h2 class="section-title">Assessment Approach</h2>
-      <p class="section-desc">Marks distribution, scheduling, Bloom's category weighting per assessment tool, and the department's grading scale.</p>
+      <p class="section-desc">Marks distribution, scheduling of each assessment tool, and the department's grading scale.</p>
     </div>
 
     <div class="card">
@@ -562,12 +636,6 @@ function renderAssessmentPanel(){
     </div>
 
     <div class="card">
-      <div class="card-title"><span class="num">20</span> Assessment Pattern — Continuous Internal Evaluation (100 Marks)</div>
-      <p class="hint" style="margin-bottom:12px;">The percentage distribution of Bloom's categories in the assessment tools may vary by ±5%. Leave a cell empty if that evaluation method is not used for this course.</p>
-      ${renderBloomTable()}
-    </div>
-
-    <div class="card">
       <div class="card-title"><span class="num">21</span> Grading System</div>
       <p class="hint" style="margin-bottom:10px;">Standard department grading scale.</p>
       <div class="table-scroll">
@@ -582,20 +650,6 @@ function renderAssessmentPanel(){
   `;
 }
 
-function renderBloomTable(){
-  const cols = patternColumns();
-  if(!cols.length) return `<p class="hint">No assessment components yet — select assessment tools in Part B (Course Outcomes) first. Attendance is never shown here.</p>`;
-  const headers = cols.map(c=>`<th style="min-width:110px;">${escapeHtml(c.label)} <span class="hint" style="color:#fff;">(${escapeHtml(c.code)})</span></th>`).join('');
-  const rows = BLOOM_ROWS.map(rowKey=>{
-    const cells = cols.map(c=>`<td><input type="text" placeholder="—" data-bind-pattern="${escapeHtml(c.code)}" data-bloomrow="${rowKey}" value="${escapeHtml((state.patternValues[c.code]||{})[rowKey]||'')}" style="width:100%;text-align:center;"></td>`).join('');
-    return `<tr><td><strong>${rowKey}</strong></td>${cells}</tr>`;
-  }).join('');
-  return `<div class="table-scroll"><table class="obe-table">
-    <thead><tr><th>Bloom's Category</th>${headers}</tr></thead>
-    <tbody>${rows}</tbody>
-  </table></div>`;
-}
-
 /* =====================================================================
    TAB: References (Part E)
    ===================================================================== */
@@ -607,26 +661,26 @@ function renderReferencesPanel(){
     <div class="section-head">
       <span class="section-eyebrow">Part E</span>
       <h2 class="section-title">References</h2>
-      <p class="section-desc">Learning materials for the course. Each box is a live, formattable text area — what you see is exactly how it will appear in the exported outline.</p>
+      <p class="section-desc">Learning materials for the course. Only <strong>Recommended Readings</strong> is required — the other boxes are optional. Each box is a live, formattable text area — what you see is exactly how it will appear in the exported outline.</p>
     </div>
 
     <div class="card">
-      <div class="card-title"><span class="num">22a</span> Recommended Readings</div>
+      <div class="card-title"><span class="num">22a</span> Recommended Readings <span class="req">*</span> <span class="tag-required">Required</span></div>
       ${rteHTML('references.recommended', r.recommended, 'Lecture notes, necessary documents, where they are hosted…')}
     </div>
 
     <div class="card">
-      <div class="card-title"><span class="num">22b</span> Supplementary Readings — Text Book</div>
+      <div class="card-title"><span class="num">22b</span> Supplementary Readings — Text Book <span class="tag-optional">Optional</span></div>
       ${rteHTML('references.textbooks', r.textbooks, 'List textbooks — author, edition, year…')}
     </div>
 
     <div class="card">
-      <div class="card-title"><span class="num">22b</span> Supplementary Readings — Others</div>
+      <div class="card-title"><span class="num">22b</span> Supplementary Readings — Others <span class="tag-optional">Optional</span></div>
       ${rteHTML('references.others', r.others, 'Cite websites, tutorials, and the date accessed…')}
     </div>
 
     <div class="card">
-      <div class="card-title"><span class="num">22c</span> Others (as applicable for the discipline/academic program)</div>
+      <div class="card-title"><span class="num">22c</span> Others (as applicable for the discipline/academic program) <span class="tag-optional">Optional</span></div>
       ${rteHTML('references.othersDiscipline', r.othersDiscipline, 'N/A if not applicable…')}
     </div>
   `;

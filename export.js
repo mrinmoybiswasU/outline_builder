@@ -13,6 +13,23 @@ function semesterLabel(){
   const m = state.meta;
   return joinNonEmpty([m.sessionTerm, m.sessionYear], ' ') || 'Semester not set';
 }
+/* Per-section document model: one entry per section, each with ITS OWN schedules and teachers.
+   Shared by the preview, DOCX and PDF so all three always agree. */
+function sectionDocModels(){
+  return state.sections.map(sec=>({
+    name: sec.name,
+    classText: scheduleText(sec.classSchedule),
+    counselText: scheduleText(sec.counselingSchedule),
+    teachers: sec.teachers
+      .filter(t=> ['name','nameCode','designation','room','email','cell','specialization'].some(k=>String(t[k]||'').trim()))
+      .map(t=>({
+        who: teacherDisplayName(t) || '—',          // "Faculty Name (CODE)"
+        designation: t.designation||'—',
+        details: `Room ${t.room||'—'} · ${t.email||'—'} · ${t.cell||'—'} · ${t.specialization||'—'}`,
+      })),
+  }));
+}
+function teacherLabel(i, n){ return n>1 ? `Course Teacher ${i+1}` : 'Course Teacher'; }
 function scheduleText(rows){
   const filled = rows.filter(r=>r.day || r.start || r.end);
   if(!filled.length) return 'Not specified';
@@ -51,7 +68,7 @@ function docTitle(){
 }
 function docSubtitle(){
   const m = state.meta;
-  return joinNonEmpty([m.program, m.level, joinNonEmpty([m.sessionTerm, m.sessionYear],' '), m.section?('Section '+m.section):''], ' · ');
+  return joinNonEmpty([m.program, m.level, joinNonEmpty([m.sessionTerm, m.sessionYear],' '), state.sections.length?((state.sections.length>1?'Sections ':'Section ')+state.sections.map(x=>x.name).join(', ')):''], ' · ');
 }
 
 /* ===================== PRINT / PDF VIEW ===================== */
@@ -62,11 +79,15 @@ function buildPrintView(){
   const atOptions = currentATOptions();
   const customATs = [...new Set(state.cos.flatMap(co=>co.atCustom))];
 
-  const teacherBlocks = state.teachers.map(t=>`
-    <div class="kv"><b>${escapeHtml(t.name||'—')}</b> — ${escapeHtml(t.designation||'—')}</div>
-    <div class="kv" style="grid-template-columns:1fr;font-size:11px;color:#555;">
-      Room ${escapeHtml(t.room||'—')} · ${escapeHtml(t.email||'—')} · ${escapeHtml(t.cell||'—')} · ${escapeHtml(t.specialization||'—')}
-    </div>`).join('<br>');
+  const sectionBlocks = sectionDocModels().map(sec=>`
+    <h3>Section ${escapeHtml(sec.name)}</h3>
+    <div class="kv"><span>Class Schedule</span><b>${escapeHtml(sec.classText)}</b></div>
+    <div class="kv"><span>Counselling Schedule</span><b>${escapeHtml(sec.counselText)}</b></div>
+    ${(sec.teachers.length?sec.teachers:[{who:'—',designation:'—',details:''}]).map((t,i,arr)=>`
+    <div class="kv"><span>${teacherLabel(i,arr.length)}</span><b>${escapeHtml(t.who)} — ${escapeHtml(t.designation)}</b></div>
+    ${t.details?`<div class="kv" style="grid-template-columns:1fr;font-size:11px;color:#555;">${escapeHtml(t.details)}</div>`:''}`).join('')}`).join('')
+    || `<div class="kv"><span>Class Schedule</span><b>Not specified</b></div>
+        <div class="kv"><span>Counselling Schedule</span><b>Not specified</b></div>`;
 
   const coRows = state.cos.map(co=>`
     <tr><td>${co.label}</td><td>${escapeHtml(co.text)}</td><td>${co.bt.join(', ')||'—'}</td>
@@ -97,9 +118,6 @@ function buildPrintView(){
     <tr><td>${escapeHtml(t.label)} (${escapeHtml(t.code)})</td><td>${escapeHtml((state.assessment.schedule[t.code]||[]).join(', ')||'—')}</td></tr>`).join('')
     || `<tr><td colspan="2">—</td></tr>`;
 
-  const bloomHeaders = patternColumns().map(c=>`<th>${escapeHtml(c.label)} (${escapeHtml(c.code)})</th>`).join('');
-  const bloomRows = BLOOM_ROWS.map(rk=>`<tr><td>${rk}</td>${patternColumns().map(c=>`<td style="text-align:center;">${escapeHtml(((state.patternValues[c.code]||{})[rk])||'')}</td>`).join('')}</tr>`).join('');
-
   const atLegend = atOptions.map(a=>`${a.code}– ${a.label}`).join('; ') + (customATs.length? '; '+customATs.map(escapeHtml).join('; ') : '');
 
   root.innerHTML = `
@@ -113,10 +131,7 @@ function buildPrintView(){
     <div class="kv"><span>Prerequisite(s)</span><b>${escapeHtml(m.prerequisites.join(', ')||'None')}</b></div>
     <div class="kv"><span>Credit Value</span><b>${escapeHtml(m.creditValue||'—')}</b></div>
     <div class="kv"><span>Contact Hours</span><b>${escapeHtml(m.contactHours||'—')} hours/Week</b></div>
-    <div class="kv"><span>Class Schedule</span><b>${scheduleText(state.classSchedule)}</b></div>
-    <div class="kv"><span>Counseling Schedule</span><b>${scheduleText(state.counselingSchedule)}</b></div>
-    <h3>Course Teacher(s)</h3>
-    ${teacherBlocks}
+    ${sectionBlocks}
     <h3>Rationale of the Course</h3>
     <p>${escapeHtml(state.rationale)||'—'}</p>
     <h3>Course Objectives</h3>
@@ -148,10 +163,6 @@ function buildPrintView(){
 
     <h3>Assessment Schedule</h3>
     <table><thead><tr><th>Assessment Tool</th><th>Scheduled For</th></tr></thead><tbody>${scheduleRows}</tbody></table>
-
-    <h3>Assessment Pattern — Continuous Internal Evaluation (100 Marks)</h3>
-    <table><thead><tr><th>Bloom's Category</th>${bloomHeaders}</tr></thead><tbody>${bloomRows}</tbody></table>
-    <div class="doc-footnote">*The percentage distribution of Bloom's categories in the assessment tools may vary by ±5%.</div>
 
     <h3>Grading System</h3>
     <table><thead><tr><th>Numerical Grade</th><th>Letter Grade</th><th>Grade Point</th></tr></thead>
@@ -261,10 +272,16 @@ async function exportDocx(){
   const customATs = [...new Set(state.cos.flatMap(co=>co.atCustom))];
 
   // ---- Part A ----
-  const teacherParas = state.teachers.flatMap(t => [
-    new Paragraph({ children:[ new TextRun({text:(t.name||'—')+' — '+(t.designation||'—'), bold:true}) ], spacing:{after:20} }),
-    new Paragraph({ children:[ new TextRun({text:`Room ${t.room||'—'} · ${t.email||'—'} · ${t.cell||'—'} · ${t.specialization||'—'}`, size:19, color:'555555'}) ], spacing:{after:120} }),
+  const sectionParas = sectionDocModels().flatMap(sec => [
+    h3('Section '+sec.name),
+    kv('Class Schedule', sec.classText),
+    kv('Counselling Schedule', sec.counselText),
+    ...(sec.teachers.length?sec.teachers:[{who:'—',designation:'—',details:''}]).flatMap((t,i,arr)=>[
+      new Paragraph({ children:[ new TextRun({text:teacherLabel(i,arr.length)+': ', bold:true, font:FONT, size:24}), new TextRun({text:t.who+' — '+t.designation, font:FONT, size:24}) ], spacing:{after:20, line:264} }),
+      ...(t.details ? [ new Paragraph({ children:[ new TextRun({text:t.details, size:19, color:'555555', font:FONT}) ], spacing:{after:120} }) ] : []),
+    ]),
   ]);
+  const sectionParasOrEmpty = sectionParas.length ? sectionParas : [kv('Class Schedule','Not specified'), kv('Counselling Schedule','Not specified')];
 
   // ---- Part B ----
   const coRows = state.cos.map(co => [
@@ -290,9 +307,6 @@ async function exportDocx(){
   });
   assessRows.push(['Total','', Math.round(total)+'%']);
   const scheduleRows = tools.map(t=>[t.label+' ('+t.code+')', (state.assessment.schedule[t.code]||[]).join(', ')||'—']);
-
-  const bloomHeaders = ["Bloom's Category", ...patternColumns().map(c=>c.label+' ('+c.code+')')];
-  const bloomRows = BLOOM_ROWS.map(rk => [rk, ...patternColumns().map(c=>((state.patternValues[c.code]||{})[rk])||'')]);
 
   const gradingRows = GRADING_TABLE.map(r=>[r[0],r[1],r[2]]);
   const atLegendText = atOptions.map(a=>`${a.code}– ${a.label}`).join('; ') + (customATs.length? '; '+customATs.join('; ') : '');
@@ -339,9 +353,7 @@ async function exportDocx(){
         kv('Prerequisite(s)', m.prerequisites.join(', ')||'None'),
         kv('Credit Value', m.creditValue),
         kv('Contact Hours', (m.contactHours||'—')+' hours/Week'),
-        kv('Class Schedule', scheduleText(state.classSchedule)),
-        kv('Counseling Schedule', scheduleText(state.counselingSchedule)),
-        h3('Course Teacher(s)'), ...teacherParas,
+        ...sectionParasOrEmpty,
         h3('Rationale of the Course'), body(state.rationale),
         h3('Course Contents'),
         ...bullets(htmlBlocks(state.courseContents)),
@@ -365,9 +377,6 @@ async function exportDocx(){
         simpleTable(['Assessment Components','','Marks Distribution'], assessRows, [3500,3500,2000]),
         h3('Assessment Schedule'),
         simpleTable(['Assessment Tool','Scheduled For'], scheduleRows, [4500,4500]),
-        h3('Assessment Pattern — Continuous Internal Evaluation (100 Marks)'),
-        simpleTable(bloomHeaders, bloomRows),
-        new Paragraph({ children:[ new TextRun({text:'*The percentage distribution of Bloom\u2019s categories in the assessment tools may vary by ±5%.', italics:true, size:18, color:'555555', font:FONT}) ], spacing:{before:60,after:160, line:240} }),
         h3('Grading System'),
         simpleTable(['Numerical Grade','Letter Grade','Grade Point'], gradingRows),
 
@@ -635,12 +644,19 @@ async function exportPdfFile(){
   pdfKV('Prerequisite(s)', m.prerequisites.join(', ')||'None');
   pdfKV('Credit Value', m.creditValue);
   pdfKV('Contact Hours', (m.contactHours||'—')+' hours/Week');
-  pdfKV('Class Schedule', scheduleText(state.classSchedule));
-  pdfKV('Counseling Schedule', scheduleText(state.counselingSchedule));
-  pdfH3('Course Teacher(s)');
-  state.teachers.forEach(t=>{
-    pdfKV(t.name||'—', t.designation||'—');
-    pdfParagraph(`Room ${t.room||'—'} · ${t.email||'—'} · ${t.cell||'—'} · ${t.specialization||'—'}`);
+  const pdfSections = sectionDocModels();
+  if(!pdfSections.length){
+    pdfKV('Class Schedule', 'Not specified');
+    pdfKV('Counselling Schedule', 'Not specified');
+  }
+  pdfSections.forEach(sec=>{
+    pdfH3('Section '+sec.name);
+    pdfKV('Class Schedule', sec.classText);
+    pdfKV('Counselling Schedule', sec.counselText);
+    (sec.teachers.length?sec.teachers:[{who:'—',designation:'—',details:''}]).forEach((t,i,arr)=>{
+      pdfKV(teacherLabel(i,arr.length), `${t.who} — ${t.designation}`);
+      if(t.details) pdfParagraph(t.details);
+    });
   });
   pdfH3('Rationale of the Course');
   pdfParagraph(state.rationale);
@@ -698,10 +714,6 @@ async function exportPdfFile(){
 
   pdfH3('Assessment Schedule');
   pdfTable(['Assessment Tool','Scheduled For'], tools.map(t=>[`${t.label} (${t.code})`, (state.assessment.schedule[t.code]||[]).join(', ')||'—']));
-
-  pdfH3('Assessment Pattern — Continuous Internal Evaluation (100 Marks)');
-  pdfTable(["Bloom's Category", ...patternColumns().map(c=>c.label+' ('+c.code+')')], BLOOM_ROWS.map(rk=>[rk, ...patternColumns().map(c=>((state.patternValues[c.code]||{})[rk])||'')]));
-  pdfParagraph("*The percentage distribution of Bloom's categories in the assessment tools may vary by ±5%.");
 
   pdfH3('Grading System');
   pdfTable(['Numerical Grade','Letter Grade','Grade Point'], GRADING_TABLE.map(r=>[r[0],r[1],r[2]]));

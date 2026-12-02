@@ -55,6 +55,16 @@ Management System Lab*.
 - **Course Contents** no longer appears in the generated PDF (it's still in the app and the Word export, since you said it's used elsewhere).
 - **Fixed blank pages in the PDF** — the on-screen preview's 900px reading width doesn't fit an A4 page's printable area, which could push out stray extra pages; print now uses the page's full width, headings stay glued to what follows them, table rows never split across a page break, and there's no leftover trailing whitespace after the last section.
 
+## v1.7 — sections, Global Formatting, unrestricted KP, Part E rule
+
+- **Sections (Part A, items 11–13)**: Class Schedule, Counselling Schedule and Course Teacher are now managed together per section. Use **Section Entry** (suggested Theory A–F / Lab A1–F2 chips, or custom names — comma-separate to add several) and each section gets its own tab with three components (Class Schedule, Counselling Schedule, Course Teacher). Colour appears only on the tab titles: green = complete, gold = partly filled, grey = empty. Data is fully independent per section; tab switching and add/remove never touch other sections. The preview, Word and PDF outputs print one block per section.
+- **Global Formatting** (bottom toolbar): runs the existing "Aa✓" fix over every formattable field in the whole outline — all sections' teachers, COs, course plan, objectives, etc. — **except Part E (References)**.
+- **KP/WK is unrestricted**: every KP is always selectable. The PO→KP table (`PO_KPWK_MAP` in `state.js`) now only *highlights* recommended KPs (purple, with an ⓘ icon reading "Recommended for this PO"); nothing is pre-selected or removed.
+- **Assessment Pattern removed** (UI, validation, exports). Old JSON containing `patternValues` still loads — that data is ignored.
+- **Part E**: only *Recommended Readings* is required; the other three boxes are optional and no longer affect completion.
+- **Faculty Name and Faculty Name Code**: both are required for each teacher and are printed together as "Name (CODE)".
+- **JSON compatibility**: older files (single schedule + teacher list + `meta.section`) are migrated into one section on import.
+
 ## v1.6 — CEP rules, Knowledge Profile restriction, help buttons, credits
 
 - **CEP (Complex Engineering Problem) rule, hard-enforced**: the CP/WP picker now starts with "No CEP" and P1 as the only two enabled choices; checking P1 unlocks P2–P7. A warning appears if a CO has P1 but fewer than 2 of P2–P7 (BAETE's "P1 plus at least two more" rule). Picking "No CEP" clears any P-codes, and picking any P-code clears "No CEP."
@@ -109,8 +119,7 @@ AutoTable's own pagination (splitting a table across pages, repeating the header
 
 ## Notes on specific sections
 
-- **Class/Counseling Schedule, Section, Prerequisites** — all intentionally
-  optional; leave blank for a general (non-section-specific) outline.
+- **Sections, Prerequisites** — optional. Schedules and teachers are entered per section tab; a Course Teacher in at least one section is needed for Part A to count as complete.
 - **CP/WP and CA/EA** (Part B) — the tool will flag, but not block, mapping
   the same complex-problem or complex-activity number to more than one CO,
   since department guidance asks for a one-to-one mapping.

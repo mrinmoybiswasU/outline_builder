@@ -1,5 +1,5 @@
 const FIX_ABBR = new Set(['e.g','i.e','vs','etc','cf','fig','eq','approx']);
-const FIX_INPUT_BINDS = /^(objectives\.|meta\.courseTitle$|teachers\.\d+\.(name|designation|specialization)$|additional\.)/;
+const FIX_INPUT_BINDS = /^(objectives\.|meta\.courseTitle$|sections\.\d+\.teachers\.\d+\.(name|designation|specialization)$|additional\.)/;
 /* =====================================================================
    APP — wiring, event delegation, completion tracking, init
    ===================================================================== */
@@ -15,6 +15,7 @@ const PANEL_RENDERERS = {
 
 let activeTab = 'info';
 let openDD = null; // id of currently open dropdown-checkbox panel, if any
+let activeSectionId = null; // currently selected section tab inside Part A
 
 function renderPanel(id){ PANEL_RENDERERS[id](); reopenDD(); autosizeAll(); decorateTextboxes(); }
 function renderAll(){ Object.keys(PANEL_RENDERERS).forEach(id => PANEL_RENDERERS[id]()); reopenDD(); autosizeAll(); decorateTextboxes(); }
@@ -99,7 +100,7 @@ function computeCompletion(){
   const infoChecks = [
     !!m.program, !!m.courseCode, !!m.courseTitle, !!m.courseCategory, !!m.courseMode,
     !!m.level, !!m.sessionTerm, !!m.sessionYear, !!m.creditValue, !!m.contactHours,
-    state.teachers.some(t=>t.name.trim()), !!state.rationale.trim(),
+    state.sections.some(sec=>sec.teachers.some(teacherComplete)), !!state.rationale.trim(),
     state.objectives.some(o=>o.trim()),
   ];
   perTab.info = tallyOf(infoChecks);
@@ -117,12 +118,8 @@ function computeCompletion(){
   perTab.assessment = tallyOf([Math.round(computeAssessmentTotal())===100]);
 
   // Part E
-  perTab.references = tallyOf([
-    plainText(state.references.recommended).length>0,
-    plainText(state.references.textbooks).length>0,
-    plainText(state.references.others).length>0,
-    plainText(state.references.othersDiscipline).length>0,
-  ]);
+  // Part E: Recommended Readings is the ONLY mandatory field — everything else is optional.
+  perTab.references = tallyOf([ hasValidReadings(state.references.recommended) ]);
 
   // Part F
   const coreAdd = ['programOutcome','obeCurriculum','courseCatalog','facultyInfo'];
@@ -132,6 +129,11 @@ function computeCompletion(){
   Object.values(perTab).forEach(p=>{ filled+=p.filled; required+=p.required; });
   const percent = required? Math.round((filled/required)*100) : 0;
   return {perTab, percent};
+}
+/* "valid content" = real text; blank, whitespace/&nbsp;-only or a bare "N/A" doesn't count */
+function hasValidReadings(html){
+  const t = plainText(html).replace(/\u00a0/g,' ').trim();
+  return t !== '' && !/^n\/a\.?$/i.test(t);
 }
 function tallyOf(boolArr, requiredOverride, filledOverride){
   const required = requiredOverride !== undefined ? requiredOverride : boolArr.length;
@@ -179,10 +181,10 @@ document.addEventListener('input', (e)=>{
     updateProgressUI();
     return;
   }
-  if(t.matches('[data-bind-row]')){
-    const coll = state[t.dataset.collection];
-    const row = findById(coll, t.dataset.rowId);
-    if(row) row[t.dataset.bindRow] = t.value;
+  if(t.matches('[data-bind-srow]')){
+    const sec = findById(state.sections, t.dataset.sectionId);
+    const row = sec ? findById(sec[t.dataset.bindSrow], t.dataset.rowId) : null;
+    if(row) row[t.dataset.field] = t.value;
     return;
   }
   if(t.matches('[data-bind-mark]')){
@@ -191,12 +193,6 @@ document.addEventListener('input', (e)=>{
     else state.assessment.rowMarks[key] = t.value;
     updateAssessmentTotalUI();
     updateProgressUI();
-    return;
-  }
-  if(t.matches('[data-bind-pattern]')){
-    const code = t.dataset.bindPattern;
-    if(!state.patternValues[code]) state.patternValues[code] = newPatternValues();
-    state.patternValues[code][t.dataset.bloomrow] = t.value;
     return;
   }
   if(t.matches('[data-rte-bind]')){
@@ -208,6 +204,12 @@ document.addEventListener('input', (e)=>{
 
 document.addEventListener('change', (e)=>{
   const t = e.target;
+  if(t.matches('select[data-bind-srow]')){
+    const sec = findById(state.sections, t.dataset.sectionId);
+    const row = sec ? findById(sec[t.dataset.bindSrow], t.dataset.rowId) : null;
+    if(row) row[t.dataset.field] = t.value;
+    return;
+  }
   if(t.matches('[data-bind]') && (t.tagName==='SELECT')){
     setPath(state, t.dataset.bind, t.value);
     renderPanel(activeTab); // course type / mode changes affect assessment + teaching derived options
@@ -219,13 +221,8 @@ document.addEventListener('change', (e)=>{
     let m = state.poMapping.find(x=>x.coId===coId);
     if(!m){ m = {coId, po:''}; state.poMapping.push(m); }
     m.po = t.value;
-    // BAETE convention: a PO only permits certain Knowledge Profile items —
-    // drop any previously-selected KP/WK codes that the new PO no longer allows.
-    const co = findById(state.cos, coId);
-    if(co){
-      const allowed = allowedKPWKFor(m.po);
-      co.kpwk = co.kpwk.filter(c=>allowed.includes(c));
-    }
+    // KP/WK is never restricted or auto-changed by the PO: the PO only drives which
+    // KPs are *highlighted* as recommended when the picker is re-rendered below.
     renderPanel(activeTab);
     updateProgressUI();
     return;
@@ -346,6 +343,20 @@ function handleDDRemoveCustom(t){
 
 /* ---------- click delegation: buttons, tab switching, dd toggles, rte toolbar ---------- */
 document.addEventListener('click', (e)=>{
+  const recInfo = e.target.closest('.rec-info');
+  if(recInfo){
+    e.preventDefault();          // the icon sits inside a <label> — don't toggle the checkbox
+    e.stopPropagation();
+    showRecTip(recInfo, true);
+    return;
+  }
+  const secTab = e.target.closest('[data-section-tab]');
+  if(secTab){
+    closeDropdownPortal();
+    activeSectionId = secTab.dataset.sectionTab;
+    renderPanel('info');
+    return;
+  }
   const tabItem = e.target.closest('.tab-item');
   if(tabItem){ switchTab(tabItem.dataset.tab); return; }
 
@@ -409,14 +420,44 @@ function handleAction(el){
     case 'removePrereq':
       state.meta.prerequisites.splice(+el.dataset.idx, 1); break;
     case 'clearScheduleRow': {
-      const row = findById(state[el.dataset.collection], el.dataset.rowId);
+      const sec = findById(state.sections, el.dataset.sectionId);
+      const row = sec ? findById(sec[el.dataset.collection], el.dataset.rowId) : null;
       if(row){ row.day=''; row.start=''; row.end=''; }
       break;
     }
-    case 'addTeacher': state.teachers.push(newTeacher()); break;
+
+    /* ----- sections: each owns its own schedules + teachers ----- */
+    case 'addSection': { addSections([el.dataset.name]); return; }
+    case 'addSectionsFromInput': {
+      const inp = document.getElementById('sectionInput');
+      const names = inp.value.split(',').map(x=>x.trim()).filter(Boolean);
+      if(!names.length){ toast('Type a section name first'); return; }
+      addSections(names);
+      focusLater('sectionInput');
+      return;
+    }
+    case 'removeSection': {
+      const sec = findById(state.sections, el.dataset.sectionId);
+      if(!sec) return;
+      if(sectionHasData(sec) && !confirm(`Remove Section ${sec.name}? Its Class Schedule, Counselling Schedule and Course Teacher data will be deleted.`)) return;
+      const i = state.sections.indexOf(sec);
+      state.sections.splice(i,1);
+      if(activeSectionId===sec.id){
+        const next = state.sections[Math.min(i, state.sections.length-1)];
+        activeSectionId = next ? next.id : null;
+      }
+      break;
+    }
+    case 'addTeacher': {
+      const sec = findById(state.sections, el.dataset.sectionId);
+      if(sec) sec.teachers.push(newTeacher());
+      break;
+    }
     case 'removeTeacher': {
-      const i = indexById(state.teachers, el.dataset.rowId);
-      if(i>-1) state.teachers.splice(i,1);
+      const sec = findById(state.sections, el.dataset.sectionId);
+      if(!sec) break;
+      const i = indexById(sec.teachers, el.dataset.rowId);
+      if(i>-1) sec.teachers.splice(i,1);
       break;
     }
     case 'addObjective': state.objectives.push(''); break;
@@ -451,10 +492,70 @@ function handleAction(el){
 
 function relabelCOs(){ state.cos.forEach((c,i)=> c.label = 'CO'+(i+1)); }
 
+/* ---------- sections ---------- */
+function sectionHasData(sec){
+  const sched = (rows)=> rows.some(r=>r.day||r.start||r.end);
+  const teach = sec.teachers.some(t=> ['name','nameCode','designation','room','email','cell','specialization'].some(k=>String(t[k]||'').trim()));
+  return sched(sec.classSchedule) || sched(sec.counselingSchedule) || teach;
+}
+function addSections(names){
+  let added = 0, skipped = [];
+  names.forEach(raw=>{
+    const name = String(raw).trim();
+    if(!name) return;
+    if(sectionNameTaken(name)){ skipped.push(name); return; }
+    const sec = newSection(name);
+    state.sections.push(sec);
+    activeSectionId = sec.id;   // jump to the newest section
+    added++;
+  });
+  if(skipped.length) toast(`Already added: ${skipped.join(', ')}`);
+  else if(added) toast(added===1 ? 'Section added' : added+' sections added');
+  if(added){ renderPanel('info'); updateProgressUI(); }
+  else if(skipped.length){ const inp=document.getElementById('sectionInput'); if(inp) inp.value=''; }
+}
+document.addEventListener('keydown', (e)=>{
+  if(e.key==='Enter' && e.target.id==='sectionInput'){
+    e.preventDefault();
+    const names = e.target.value.split(',').map(x=>x.trim()).filter(Boolean);
+    if(names.length){ addSections(names); focusLater('sectionInput'); }
+  }
+});
+
+/* ---------- "Recommended for this PO" tooltip (hover / click / keyboard) ----------
+   A floating element is used because the KP picker panel scrolls and would clip an inline tooltip. */
+let recTipEl = null, recTipTimer = null;
+function showRecTip(anchor, sticky){
+  if(!recTipEl){
+    recTipEl = document.createElement('div');
+    recTipEl.className = 'rec-tip';
+    recTipEl.setAttribute('role','tooltip');
+    document.body.appendChild(recTipEl);
+  }
+  clearTimeout(recTipTimer);
+  recTipEl.textContent = anchor.dataset.recTip || 'Recommended for this PO';
+  recTipEl.classList.add('show');
+  const r = anchor.getBoundingClientRect();
+  const w = recTipEl.offsetWidth;
+  recTipEl.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width/2 - w/2)) + 'px';
+  recTipEl.style.top = (r.top - recTipEl.offsetHeight - 6) + 'px';
+  if(sticky) recTipTimer = setTimeout(hideRecTip, 2200);
+}
+function hideRecTip(){ if(recTipEl) recTipEl.classList.remove('show'); }
+document.addEventListener('mouseover', (e)=>{ const a = e.target.closest && e.target.closest('.rec-info'); if(a) showRecTip(a, false); });
+document.addEventListener('mouseout', (e)=>{ if(e.target.closest && e.target.closest('.rec-info')) hideRecTip(); });
+document.addEventListener('focusin', (e)=>{ if(e.target.classList && e.target.classList.contains('rec-info')) showRecTip(e.target, false); });
+document.addEventListener('focusout', (e)=>{ if(e.target.classList && e.target.classList.contains('rec-info')) hideRecTip(); });
+document.addEventListener('keydown', (e)=>{
+  if((e.key==='Enter' || e.key===' ') && e.target.classList && e.target.classList.contains('rec-info')){ e.preventDefault(); showRecTip(e.target, true); }
+});
+window.addEventListener('scroll', hideRecTip, true);
+
 /* ---------- toolbar actions ---------- */
 document.getElementById('btnReset').addEventListener('click', ()=>{
   if(confirm('Clear every field and start a new outline? This cannot be undone.')){
     state = defaultState();
+    activeSectionId = null;
     activeTab = 'info';
     renderAll();
     document.querySelectorAll('.panel').forEach(p=> p.classList.toggle('active', p.dataset.panel===activeTab));
@@ -471,6 +572,7 @@ document.getElementById('fileLoadJson').addEventListener('change', (e)=>{
     try{
       const loaded = JSON.parse(reader.result);
       state = normalizeLoadedState(loaded);
+      activeSectionId = state.sections.length ? state.sections[0].id : null;
       renderAll();
       document.querySelectorAll('.panel').forEach(p=> p.classList.toggle('active', p.dataset.panel===activeTab));
       updateProgressUI();
@@ -646,3 +748,49 @@ document.addEventListener('click', (e)=>{
   }
   toast('Formatting fixed');
 });
+
+
+/* ---------- Global Formatting ----------
+   Runs the same fixText / fixRte used by the per-field "Aa✓" buttons over every
+   formattable field in the STATE (not just what's currently on screen), so every
+   section tab — including ones that are not the active tab — is covered.
+   Part E (References) is deliberately excluded. Only whitespace/punctuation spacing/
+   sentence capitalisation changes; wording never does. */
+function fixRteHTML(html){
+  const d = document.createElement('div');
+  d.innerHTML = html || '';
+  fixRte(d);
+  return d.innerHTML;
+}
+function applyGlobalFormatting(){
+  let changed = 0;
+  const text = (obj, key)=>{
+    const before = obj[key];
+    if(typeof before !== 'string' || !before.trim()) return;
+    const after = fixText(before);
+    if(after !== before){ obj[key] = after; changed++; }
+  };
+  const rich = (obj, key)=>{
+    const before = obj[key];
+    if(typeof before !== 'string' || !plainText(before)) return;
+    const after = fixRteHTML(before);
+    if(after !== before){ obj[key] = after; changed++; }
+  };
+
+  text(state.meta, 'courseTitle');
+  text(state, 'rationale');
+  rich(state, 'courseContents');
+  state.objectives.forEach((_,i)=> text(state.objectives, i));
+  state.sections.forEach(sec=> sec.teachers.forEach(t=>{
+    text(t,'name'); text(t,'designation'); text(t,'specialization');   // not nameCode / room / email / phone
+  }));
+  state.cos.forEach(co=> text(co,'text'));
+  state.plan.forEach(r=>{ rich(r,'topics'); rich(r,'activity'); });
+  Object.keys(state.additional).forEach(k=> text(state.additional, k));
+  // state.references.* — intentionally NOT formatted
+
+  renderAll();
+  updateProgressUI();
+  toast(changed ? `Global formatting applied to ${changed} field${changed===1?'':'s'} (References excluded)` : 'Everything is already formatted (References excluded)');
+}
+document.getElementById('btnGlobalFormat').addEventListener('click', applyGlobalFormatting);
